@@ -39,6 +39,29 @@ Before any manual spawn, establish one of these states:
 | `ULTRA_OWNED` | Root is already using Ultra orchestration | Zero |
 | `ORCHESTRATION_UNKNOWN` | Ultra state, parent capability, or concurrency limit cannot be established | Zero |
 
+Establish the parent pair from evidence that is visible to the model. Use this precedence:
+
+1. root-task runtime metadata or an accepted root receipt;
+2. app/UI runtime metadata exposed in the current model context;
+3. a user attestation that states the exact displayed model and effort;
+4. exact system/developer context.
+
+The child spawn catalog, a model-family description, or the fact that ordinary message text omits the pair is not parent-pair evidence. If the user says the UI is explicit but the values are not available in model-visible context, inspect an available task/app metadata tool or ask for the exact displayed values. Do not convert that visibility gap into a confident `ORCHESTRATION_UNKNOWN` declaration.
+
+New ledgers record the observation next to the parent:
+
+```yaml
+orchestration:
+  state: manual_allowed
+  parent: {model: gpt-5.6-sol, family: sol, effort: xhigh, integrator_class: critical}
+  parent_observation:
+    status: confirmed_exact       # confirmed_exact | incomplete | unavailable
+    source: runtime_metadata      # runtime_metadata | ui_runtime_metadata | tool_receipt | user_attested_ui | system_context | none
+    evidence_ref: codex-runtime:root-task:model-effort
+```
+
+`confirmed_exact` requires known model, family, and effort plus a concrete non-`none` source and non-empty `evidence_ref`. `manual_allowed` or `ultra_owned` conflicts with an `incomplete`/`unavailable` observation. When the parent pair, non-Ultra effort, integrator class, live-catalog eligibility, and child concurrency limit are all known, the state cannot remain `unknown`. Omission of `parent_observation` is accepted only for existing V2 ledgers; do not omit it from new plans.
+
 Ultra is not part of a child escalation ladder. This Skill cannot switch the current root turn into Ultra. It can only respect an existing Ultra root or suggest a later run when the user wants that mode.
 
 An explicitly spawned child must:
@@ -212,7 +235,9 @@ Use these confirmation states exactly:
 
 For complex fan-out or high-risk work, write a temporary JSON routing ledger and validate it before spawning, after every receipt transition, and before final reporting. Start from the machine-checked [complete example](routing-plan.example.json); the regression suite loads that exact file and requires the validator to accept it.
 
-The root object uses `schema_version: aar.routing-ledger.v2` and must contain `ledger_phase`, profile and metric evidence fields, orchestration state, the live runtime catalog, and explicit child nodes. If the invocation omits `profile=`, materialize the default as `profile: balanced`; the field is never omitted. New ledgers should also record `child_policy: adaptive | luna_max_only`; omission is accepted only for backward compatibility and means `adaptive`. The earlier draft identifier `aar.routing-plan.v2` is intentionally incompatible because it cannot record execution receipts. `ledger_phase` is `planning`, `active`, or `finalized`.
+The root object uses `schema_version: aar.routing-ledger.v2` and must contain `ledger_phase`, profile and metric evidence fields, orchestration state, the live runtime catalog, and explicit child nodes. If the invocation omits `profile=`, materialize the default as `profile: balanced`; the field is never omitted. New ledgers should also record `child_policy: adaptive | luna_max_only` and `orchestration.parent_observation`; omission of either is accepted only for backward compatibility. The earlier draft identifier `aar.routing-plan.v2` is intentionally incompatible because it cannot record execution receipts. `ledger_phase` is `planning`, `active`, or `finalized`.
+
+If a parent-pair or orchestration-state misclassification is discovered before any dispatch attempt, correct or rebuild the planning ledger and re-run validation; no historical receipt exists to preserve. After any accepted or rejected dispatch attempt, do not rewrite the original observation or receipts to make the earlier decision look correct. Preserve the historical ledger and create a newly validated ledger for later work if the corrected parent evidence changes routing eligibility.
 
 For `luna_max_only`, `runtime.available_pairs` becomes an immutable dispatch-time catalog snapshot immediately before the first spawn event. A ledger containing any dispatch event also records `runtime.catalog_snapshot: {captured_at, evidence_ref, available_pairs_sha256}`; `captured_at` is an ISO 8601 date or timezone-aware timestamp, `evidence_ref` identifies the collaboration-tool catalog observation, and the lowercase digest is computed by the validator over the normalized catalog contents. Preserve this snapshot in the finalized ledger even if the live catalog later changes; an accepted exact receipt is historical execution evidence and must not be invalidated by overwriting the snapshot during final reporting. If availability changes before an unspawned node is attempted, leave it unspawned and create a newly validated ledger for any later resume rather than mixing catalog epochs.
 

@@ -189,6 +189,11 @@ def base_plan() -> dict[str, object]:
                 "effort": "xhigh",
                 "integrator_class": "critical",
             },
+            "parent_observation": {
+                "status": "confirmed_exact",
+                "source": "runtime_metadata",
+                "evidence_ref": "codex-runtime:test-root-model-effort",
+            },
         },
         "runtime": {"max_concurrent_children": 3, "available_pairs": available},
         "nodes": [base_node()],
@@ -2169,11 +2174,62 @@ class RoutingPlanValidationTests(unittest.TestCase):
                 "effort": "unknown",
                 "integrator_class": "unknown",
             },
+            "parent_observation": {
+                "status": "unavailable",
+                "source": "none",
+                "evidence_ref": None,
+            },
         }
         plan["runtime"]["max_concurrent_children"] = None  # type: ignore[index]
         code, result = validate(plan)
         self.assertEqual(0, code)
         self.assertTrue(result["valid"])
+
+    def test_exact_ui_parent_evidence_cannot_be_downgraded_to_unknown(self) -> None:
+        plan = base_plan()
+        plan["nodes"] = []
+        plan["orchestration"]["state"] = "unknown"  # type: ignore[index]
+        plan["orchestration"]["parent_observation"] = {  # type: ignore[index]
+            "status": "confirmed_exact",
+            "source": "ui_runtime_metadata",
+            "evidence_ref": "codex-ui:root-node:model-effort",
+        }
+
+        code, result = validate(plan)
+
+        self.assertEqual(3, code, result)
+        self.assertIn("ORCH_CONFIRMED_PARENT_STATE_UNKNOWN", error_codes(result))
+
+    def test_confirmed_parent_observation_requires_exact_pair_and_evidence(self) -> None:
+        plan = base_plan()
+        plan["nodes"] = []
+        plan["orchestration"]["state"] = "unknown"  # type: ignore[index]
+        plan["orchestration"]["parent"]["effort"] = "unknown"  # type: ignore[index]
+        plan["orchestration"]["parent_observation"] = {  # type: ignore[index]
+            "status": "confirmed_exact",
+            "source": "none",
+            "evidence_ref": None,
+        }
+
+        code, result = validate(plan)
+
+        self.assertEqual(3, code, result)
+        codes = error_codes(result)
+        self.assertIn("ORCH_CONFIRMED_PARENT_PAIR_UNRESOLVED", codes)
+        self.assertIn("ORCH_CONFIRMED_PARENT_EVIDENCE_MISSING", codes)
+
+    def test_manual_state_rejects_incomplete_parent_observation(self) -> None:
+        plan = base_plan()
+        plan["orchestration"]["parent_observation"] = {  # type: ignore[index]
+            "status": "incomplete",
+            "source": "ui_runtime_metadata",
+            "evidence_ref": "codex-ui:root-node:model-only",
+        }
+
+        code, result = validate(plan)
+
+        self.assertEqual(3, code, result)
+        self.assertIn("ORCH_PARENT_OBSERVATION_UNRESOLVED", error_codes(result))
 
     def test_ultra_parent_with_child_rejected(self) -> None:
         plan = base_plan()
@@ -2184,6 +2240,11 @@ class RoutingPlanValidationTests(unittest.TestCase):
                 "family": "sol",
                 "effort": "ultra",
                 "integrator_class": "critical",
+            },
+            "parent_observation": {
+                "status": "confirmed_exact",
+                "source": "runtime_metadata",
+                "evidence_ref": "codex-runtime:test-ultra-parent",
             },
         }
         code, result = validate(plan)
@@ -2200,6 +2261,11 @@ class RoutingPlanValidationTests(unittest.TestCase):
                 "family": "sol",
                 "effort": "ultra",
                 "integrator_class": "critical",
+            },
+            "parent_observation": {
+                "status": "confirmed_exact",
+                "source": "runtime_metadata",
+                "evidence_ref": "codex-runtime:test-ultra-parent",
             },
         }
         code, _ = validate(plan)
@@ -3389,6 +3455,11 @@ class RoutingPlanValidationTests(unittest.TestCase):
         ):
             self.assertIn(column, report)
         self.assertIn("gpt-5.6-terra / high", report)
+        self.assertIn(
+            "Parent observation: `confirmed_exact` / `runtime_metadata` / "
+            "`codex-runtime:root-task:model-effort`",
+            report,
+        )
 
     def test_final_result_cannot_omit_model_or_effort_echo(self) -> None:
         for field_name in ("model", "effort"):

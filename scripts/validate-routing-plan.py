@@ -39,6 +39,15 @@ ECONOMY_MAX_COST = 1_000_000_000_000_000.0
 RETRY_KINDS = {"none", "transient", "substantive"}
 METRIC_SOURCES = {"runtime", "local_telemetry", "community_prior", "none"}
 ORCHESTRATION_STATES = {"manual_allowed", "ultra_owned", "unknown"}
+PARENT_OBSERVATION_STATUSES = {"confirmed_exact", "incomplete", "unavailable"}
+PARENT_OBSERVATION_SOURCES = {
+    "runtime_metadata",
+    "ui_runtime_metadata",
+    "tool_receipt",
+    "user_attested_ui",
+    "system_context",
+    "none",
+}
 FAMILIES = {"sol", "terra", "luna", "other", "unknown"}
 PAIR_FAMILIES = FAMILIES - {"unknown"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max", "ultra", "unknown"}
@@ -1078,7 +1087,12 @@ class StructureValidator:
             if value is not None:
                 self.string(value, f"/{field_name}")
 
-        orchestration = self.object(root.get("orchestration"), "/orchestration", {"state", "parent"})
+        orchestration = self.object(
+            root.get("orchestration"),
+            "/orchestration",
+            {"state", "parent"},
+            {"parent_observation"},
+        )
         if orchestration is not None:
             self.enum(orchestration.get("state"), ORCHESTRATION_STATES, "/orchestration/state")
             parent = self.object(
@@ -1095,6 +1109,29 @@ class StructureValidator:
                     WORK_CLASSES | {"unknown"},
                     "/orchestration/parent/integrator_class",
                 )
+            if "parent_observation" in orchestration:
+                observation = self.object(
+                    orchestration.get("parent_observation"),
+                    "/orchestration/parent_observation",
+                    {"status", "source", "evidence_ref"},
+                )
+                if observation is not None:
+                    self.enum(
+                        observation.get("status"),
+                        PARENT_OBSERVATION_STATUSES,
+                        "/orchestration/parent_observation/status",
+                    )
+                    self.enum(
+                        observation.get("source"),
+                        PARENT_OBSERVATION_SOURCES,
+                        "/orchestration/parent_observation/source",
+                    )
+                    evidence_ref = observation.get("evidence_ref")
+                    if evidence_ref is not None:
+                        self.string(
+                            evidence_ref,
+                            "/orchestration/parent_observation/evidence_ref",
+                        )
 
         runtime = self.object(
             root.get("runtime"),
@@ -2004,6 +2041,66 @@ class SemanticValidator:
         parent = orchestration["parent"]
         effort = parent["effort"]
         child_count = len(self.nodes)
+        observation = orchestration.get("parent_observation")
+
+        if observation is not None:
+            observation_status = observation["status"]
+            observation_source = observation["source"]
+            evidence_ref = observation["evidence_ref"]
+            parent_pair_known = all(
+                parent[field_name] != "unknown"
+                for field_name in ("model", "family", "effort")
+            )
+
+            if observation_status == "confirmed_exact":
+                if not parent_pair_known:
+                    self.error(
+                        "ORCH_CONFIRMED_PARENT_PAIR_UNRESOLVED",
+                        "/orchestration/parent",
+                        "A confirmed-exact parent observation requires known model, family, and effort.",
+                    )
+                if (
+                    observation_source == "none"
+                    or not isinstance(evidence_ref, str)
+                    or not evidence_ref.strip()
+                ):
+                    self.error(
+                        "ORCH_CONFIRMED_PARENT_EVIDENCE_MISSING",
+                        "/orchestration/parent_observation",
+                        "A confirmed-exact parent observation requires a concrete source and evidence_ref.",
+                    )
+            elif state in {"manual_allowed", "ultra_owned"}:
+                self.error(
+                    "ORCH_PARENT_OBSERVATION_UNRESOLVED",
+                    "/orchestration/parent_observation/status",
+                    "A resolved orchestration state conflicts with an incomplete or unavailable parent observation.",
+                )
+
+            if observation_source == "none" and evidence_ref is not None:
+                self.error(
+                    "ORCH_PARENT_EVIDENCE_SOURCE_MISMATCH",
+                    "/orchestration/parent_observation/evidence_ref",
+                    "Observation source 'none' cannot carry an evidence_ref.",
+                )
+
+            parent_key = (parent["model"], parent["family"], parent["effort"])
+            parent_runtime_entry = self._runtime_pairs().get(parent_key)
+            prerequisites_known = (
+                observation_status == "confirmed_exact"
+                and parent_pair_known
+                and effort != "ultra"
+                and parent["integrator_class"] != "unknown"
+                and self.plan["runtime"]["max_concurrent_children"] is not None
+                and parent_runtime_entry is not None
+                and parent["integrator_class"] in parent_runtime_entry["eligible_work_classes"]
+            )
+            if state == "unknown" and prerequisites_known:
+                self.error(
+                    "ORCH_CONFIRMED_PARENT_STATE_UNKNOWN",
+                    "/orchestration/state",
+                    "Exact parent evidence and all manual-orchestration prerequisites are known; "
+                    "state cannot remain 'unknown'.",
+                )
 
         if state == "unknown" and child_count:
             self.error(
@@ -3922,6 +4019,15 @@ def render_routing_report(plan: dict[str, Any]) -> str:
             f"Child policy: `{plan.get('child_policy', 'adaptive')}`",
         ]
     )
+    parent_observation = plan["orchestration"].get("parent_observation")
+    if parent_observation is not None:
+        lines.append(
+            "Parent observation: "
+            f"`{parent_observation['status']}` / `{parent_observation['source']}` / "
+            f"`{parent_observation['evidence_ref'] or '—'}`"
+        )
+    else:
+        lines.append("Parent observation: `legacy-omitted`")
     if plan["metric_source"] != "none":
         lines.append(
             "Metric evidence: "

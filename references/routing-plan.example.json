@@ -13,6 +13,11 @@
       "family": "sol",
       "effort": "xhigh",
       "integrator_class": "critical"
+    },
+    "parent_observation": {
+      "status": "confirmed_exact",
+      "source": "runtime_metadata",
+      "evidence_ref": "codex-runtime:root-task:model-effort"
     }
   },
   "runtime": {

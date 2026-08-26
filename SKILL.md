@@ -79,6 +79,10 @@ Establish the parent's actual orchestration state before manual fan-out:
 - `ULTRA_OWNED`: the parent is already Ultra; do not manually spawn another layer.
 - `ORCHESTRATION_UNKNOWN`: Ultra state or integrator capability cannot be established; fail closed and do not manually fan out.
 
+Resolve the parent pair from concrete, model-visible evidence before declaring it unknown. Check, in order: root-task runtime metadata or receipt; app/UI runtime metadata exposed to the model; an exact user attestation of the displayed model and effort; then exact system/developer context. The child model catalog and a family-only product label do not prove the parent pair. Absence from ordinary message text is not evidence of absence. Record new ledgers with `orchestration.parent_observation: {status, source, evidence_ref}`; `confirmed_exact` requires the exact model/family/effort plus a non-empty evidence reference. A generic statement that the pair is “visible” is not exact evidence: inspect the accessible metadata or ask for the displayed values instead of silently downgrading to unknown.
+
+If `parent_observation.status` is `confirmed_exact`, the parent is non-Ultra, its integrator class and the concurrency limit are known, and the pair is eligible in the live catalog, `ORCHESTRATION_UNKNOWN` is inconsistent; use `MANUAL_ALLOWED`. If the exact effort is Ultra, use `ULTRA_OWNED`. Fail closed only after the available evidence sources have actually been checked.
+
 Exactly one orchestration layer may be active. Explicit children never use Ultra.
 
 ### 3. DELEGATION_GATE
@@ -260,6 +264,7 @@ Stop dispatching when delegation value falls below coordination cost, new author
 23. Luna-Max-only dispatch attempts and results use one append-only global `event_seq`; the earliest non-success result or terminal `dispatch_blocked` attempt fences every later spawn except that earliest failed initial's one valid direct transient retry.
 24. Economy automatic/fallback nodes carry a complete auditable evaluation; quantitative totals are recomputable, the selected pair is the deterministic minimum, and its cost is strictly below the parent baseline.
 25. Economy never claims that an explicit-user or inherited selection was cost-selected, and qualitative mode never claims a measured optimum.
+26. A confirmed exact parent observation may not be relabeled as unknown when the remaining manual-orchestration prerequisites are known; every new ledger records the observation source and evidence reference.
 
 ## Report
 
@@ -280,3 +285,5 @@ Do not replace exact model/effort values with family names, role labels, `defaul
 For `luna_max_only`, the generated receipt and result cells include their `e<event_seq>` markers, and a non-success result includes its parent-attested failure classification. This lets the user audit which spawns preceded or followed a failure fence and why a retry qualified without adding or removing table columns.
 
 State the resolved `profile`, `metric_source`, and `child_policy` immediately after the table so the existing table-first format remains compatible. Under Economy, also show one decision row per child with the evaluation mode, selected pair, child/parent expected costs when quantitative, cost unit, delegation decision, and rationale. Mark qualitative-only and explicit/inherited bypasses visibly.
+
+Also show the parent observation status, source, and evidence reference immediately after the profile fields; report `legacy-omitted` only for an older ledger that legitimately lacks `parent_observation`.
